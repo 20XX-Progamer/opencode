@@ -12,6 +12,7 @@ import {
 import type { Model } from "@opencode/schema/model"
 import { Option, Schema } from "effect"
 import { fileURLToPath } from "url"
+import { Mime } from "../../mime.js"
 import { SessionMessage } from "../message.js"
 import { SessionCompactionBackground } from "../compaction-background.js"
 import { SessionCompactionSubagents } from "../compaction-subagents.js"
@@ -65,7 +66,7 @@ const directoryAttachment = (file: FileAttachment): TextPart => ({
 const attachmentContent = (file: FileAttachment): Array<TextPart | MediaPart> => {
   if (file.mime === "text/plain") return [textAttachment(file)]
   if (file.mime === "application/x-directory") return [directoryAttachment(file)]
-  if (imageMimes.has(file.mime) || file.mime === "application/pdf") {
+  if (imageMimes.has(file.mime) || file.mime === "application/pdf" || Mime.audioVideo.has(file.mime)) {
     const location = attachmentLocation(file)
     return [...(location === undefined ? [] : [TextPart.make(`Attached file: ${location}`)]), media(file)]
   }
