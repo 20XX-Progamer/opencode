@@ -24931,6 +24931,12 @@
               "type": "string"
             }
           },
+          "inputMimes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "output": {
             "type": "array",
             "items": {
