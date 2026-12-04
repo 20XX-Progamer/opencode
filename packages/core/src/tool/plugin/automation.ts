@@ -95,7 +95,7 @@ export const Plugin = {
             "Create an automation that runs a prompt, a Code Mode script, or a shell command once at a set time, on an interval, on a cron, or when an MCP server sends an event.",
           input: Automation.Request,
           output: View,
-          options: { namespace: "automation", codemode: { functionSources: ["action.code"] } },
+          options: { namespace: "automation", codemode: true },
           execute: (input, context) =>
             automations
               .create({ ...input, sessionID: context.sessionID }, Permission.invocation(context))

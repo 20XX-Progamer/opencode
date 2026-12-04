@@ -980,17 +980,6 @@ function register(id: string, tool: Tool.Info): Result.Result<ToolDefinition, Re
         message: `Invalid tool definition ${id}: a durable execute can't also be idempotent`,
       }),
     )
-  if (
-    codemode.functionSources !== undefined &&
-    (!Array.isArray(codemode.functionSources) ||
-      !codemode.functionSources.every((path: unknown) => typeof path === "string" && path.length > 0))
-  )
-    return Result.fail(
-      new RegistrationError({
-        name: id,
-        message: `Invalid tool definition ${id}: functionSources must be an array of field paths`,
-      }),
-    )
   if (codemode.input !== undefined && !isSchemaValue(codemode.input))
     return Result.fail(
       new RegistrationError({ name: id, message: `Invalid tool definition ${id}: input must be a schema` }),

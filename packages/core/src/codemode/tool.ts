@@ -43,7 +43,6 @@ import { CodeModeExecution } from "./execution.js"
 import { CodeModeFetch } from "./fetch.js"
 import { CodeModeJob } from "./job.js"
 import { ServerHandoff } from "./handoff-signal.js"
-import { CodeModeFunctionSource } from "./function-source.js"
 import { CodeModeInputBlocks } from "./input-blocks.js"
 import { CodeModePath } from "./path.js"
 import { CodeModeSnapshots } from "./snapshots.js"
@@ -151,7 +150,6 @@ export const plain: Mode = { full: false, agents: false }
 /** The program `code` runs, its input blocks taken out and the rest compiled, or why it can't start. */
 export function prepare(
   code: string,
-  inventory?: Inventory,
 ):
   | { readonly ok: true; readonly script: CodeMode.Script; readonly inputs: Record<string, string> | undefined }
   | { readonly ok: false; readonly error: CodeMode.Diagnostic } {
@@ -159,27 +157,7 @@ export function prepare(
   if (!blocks.ok) return blocks
   const compiled = CodeMode.compile(blocks.code)
   if (!compiled.ok) return { ok: false, error: CodeModeInputBlocks.explain(blocks, compiled.error) }
-  const fields = inventory === undefined ? undefined : functionFields(inventory)
-  if (fields === undefined || fields.size === 0) return { ok: true, script: compiled.value, inputs: blocks.inputs }
-  const inlined = CodeModeFunctionSource.inline(blocks.code, compiled.value.ast, fields)
-  if (!inlined.ok) return inlined
-  if (inlined.code === undefined) return { ok: true, script: compiled.value, inputs: blocks.inputs }
-  const recompiled = CodeMode.compile(inlined.code)
-  if (!recompiled.ok) return { ok: false, error: recompiled.error }
-  return { ok: true, script: recompiled.value, inputs: blocks.inputs }
-}
-
-/** The input fields each tool lets a program write as an inline function, by the path the program calls it at. */
-function functionFields(inventory: Inventory): CodeModeFunctionSource.Fields {
-  return new Map(
-    Array.from(inventory.tools.values()).flatMap((registration) => {
-      const codemode = registration.options?.codemode
-      const paths = typeof codemode === "object" && codemode !== null ? codemode.functionSources : undefined
-      return paths === undefined || paths.length === 0
-        ? []
-        : [[qualifiedName(registration), paths.map((path) => path.split("."))] as const]
-    }),
-  )
+  return { ok: true, script: compiled.value, inputs: blocks.inputs }
 }
 
 /** The session's Location and file services, which a run with the experimental `path` and `Bun` globals acts through. */
@@ -897,7 +875,7 @@ export const create = (
         // Inside a Code Mode job the run is the job, so a handoff's snapshot is found again by its ID. Another
         // blocking job (a subagent, say) still gets a fresh run ID.
         const runID = (yield* CodeModeJob.RunID) ?? `cmr_${Identifier.ascending()}`
-        const program = prepare(code, inventory)
+        const program = prepare(code)
         if (!program.ok) {
           const output = formatResult({ ok: false, error: program.error, toolCalls: [] }, [])
           runs.set(runID, {
@@ -1125,7 +1103,7 @@ export const check = (
   executeTool: (name: string, tool: Info, input: unknown) => Effect.Effect<Result, Error>,
   durable?: Durable,
 ) => {
-  const program = prepare(input.code, inventory)
+  const program = prepare(input.code)
   if (!program.ok) return Effect.succeed<CodeMode.Result>({ ok: false, error: program.error, toolCalls: [] })
   // Durable phases run as nested calls of the execute call, failing as a direct call would.
   const context = { ...input.context, codemode: true }

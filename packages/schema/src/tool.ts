@@ -84,11 +84,6 @@ export interface Options<
          * whose execution has no side effects, or whose repeated execution is harmless.
          */
         readonly idempotent?: boolean
-        /**
-         * Input fields, as dot paths like `action.code`, that hold Code Mode JavaScript. A program may write an inline
-         * function there, as in `code: async (input) => { ... }`, and the tool receives the function's source text.
-         */
-        readonly functionSources?: ReadonlyArray<string>
       }
   /** @deprecated Use `codemode.pinned` instead. Removed in the next minor. */
   readonly pinned?: boolean
