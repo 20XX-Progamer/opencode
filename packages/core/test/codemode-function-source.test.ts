@@ -23,7 +23,10 @@ describe("CodeModeFunctionSource.inline", () => {
   })
 
   test("leaves strings, other fields and other tools alone", () => {
-    expect(inline('await tools.automation.create({ action: { code: "return 1" } })')).toEqual({ ok: true, code: undefined })
+    expect(inline('await tools.automation.create({ action: { code: "return 1" } })')).toEqual({
+      ok: true,
+      code: undefined,
+    })
     expect(inline("await tools.automation.list({ code: async () => 1 })")).toEqual({ ok: true, code: undefined })
   })
 
@@ -43,12 +46,41 @@ describe("CodeModeFunctionSource.inline", () => {
   })
 })
 
+describe("CodeModeFunctionSource.inline scopes", () => {
+  test("finds an outer variable a nested callback's parameter shadows only inside that callback", () => {
+    const result = inline(
+      "const x = 1\nawait tools.automation.create({ action: { code: async () => { [1].map((x) => x); return x } } })",
+    )
+    expect(result).toMatchObject({ ok: false, error: { location: { line: 2, column: 89 } } })
+  })
+
+  test("allows a run global that some other function in the script uses as a parameter", () => {
+    const result = inline(
+      "[1].map((state) => state)\nawait tools.automation.create({ action: { code: async () => ({ state: state ?? 0 }) } })",
+    )
+    expect(result.ok && result.code !== undefined).toBe(true)
+  })
+
+  test("resolves var hoisting and block scopes", () => {
+    expect(
+      inline(
+        "{ const y = 1 }\nawait tools.automation.create({ action: { code: async () => { var y = 2; if (y) { let z = y } return y } } })",
+      ).ok,
+    ).toBe(true)
+    expect(
+      inline("if (true) { var y = 1 }\nawait tools.automation.create({ action: { code: async () => y } })").ok,
+    ).toBe(false)
+  })
+})
+
 describe("AutomationCode.body", () => {
   test("calls a function's source with the run's input", () => {
     expect(AutomationCode.body("async (input) => input.runs")).toBe("return await (async (input) => input.runs)(input)")
   })
 
   test("keeps a program as it is", () => {
-    expect(AutomationCode.body("if (runs < 2) return\nreturn { done: true }")).toBe("if (runs < 2) return\nreturn { done: true }")
+    expect(AutomationCode.body("if (runs < 2) return\nreturn { done: true }")).toBe(
+      "if (runs < 2) return\nreturn { done: true }",
+    )
   })
 })

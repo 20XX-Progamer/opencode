@@ -25,7 +25,9 @@ export function inline(
   code: string,
   ast: unknown,
   fields: Fields,
-): { readonly ok: true; readonly code: string | undefined } | { readonly ok: false; readonly error: CodeMode.Diagnostic } {
+):
+  | { readonly ok: true; readonly code: string | undefined }
+  | { readonly ok: false; readonly error: CodeMode.Diagnostic } {
   const program = ast as Node
   const found = nodes(program).flatMap((node) => {
     if (node.type !== "CallExpression") return []
@@ -34,19 +36,18 @@ export function inline(
     const input = (node.arguments as ReadonlyArray<Node>)[0]
     if (paths === undefined || input === undefined) return []
     return paths.flatMap((field) => {
-      const value = field.reduce<Node | undefined>((at, key) => (at === undefined ? undefined : property(at, key)), input)
+      const value = field.reduce<Node | undefined>(
+        (at, key) => (at === undefined ? undefined : property(at, key)),
+        input,
+      )
       return value !== undefined && (value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression")
         ? [{ fn: value, tool: path!, field: field.join(".") }]
         : []
     })
   })
   if (found.length === 0) return { ok: true, code: undefined }
-  const declared = declarations(program)
   for (const item of found) {
-    const inside = (at: number) => at >= item.fn.start && at < item.fn.end
-    const own = new Set(declared.filter((d) => inside(d.at)).map((d) => d.name))
-    const outer = new Set(declared.filter((d) => !inside(d.at)).map((d) => d.name))
-    const used = references(item.fn).find((id) => outer.has(String(id.name)) && !own.has(String(id.name)))
+    const used = outerReference(program, item.fn)
     if (used === undefined) continue
     const location = used.loc ? { line: used.loc.start.line, column: used.loc.start.column + 1 } : undefined
     return {
@@ -73,7 +74,11 @@ function toolPath(callee: unknown): string | undefined {
   let at = callee as Node | undefined
   while (at?.type === "MemberExpression") {
     const key = at.property as Node
-    const name = at.computed ? (key.type === "Literal" && typeof key.value === "string" ? key.value : undefined) : key.name
+    const name = at.computed
+      ? key.type === "Literal" && typeof key.value === "string"
+        ? key.value
+        : undefined
+      : key.name
     if (typeof name !== "string") return undefined
     segments.unshift(name)
     at = at.object as Node
@@ -90,7 +95,8 @@ function property(node: Node, key: string) {
     .at(-1)
 }
 
-const propertyName = (key: Node) => (key.type === "Identifier" ? key.name : key.type === "Literal" ? String(key.value) : undefined)
+const propertyName = (key: Node) =>
+  key.type === "Identifier" ? key.name : key.type === "Literal" ? String(key.value) : undefined
 
 function isNode(value: unknown): value is Node {
   return typeof value === "object" && value !== null && typeof (value as Node).type === "string"
@@ -106,17 +112,96 @@ function nodes(root: Node): Array<Node> {
   return [root, ...children(root).flatMap(nodes)]
 }
 
-/** Every name a declaration, parameter or catch clause binds, with where it's bound. */
-function declarations(root: Node) {
-  return nodes(root).flatMap((node) => {
-    if (node.type === "VariableDeclarator") return names(node.id)
-    if (node.type === "FunctionDeclaration" || node.type === "ClassDeclaration")
-      return [...names(node.id), ...(node.type === "FunctionDeclaration" ? (node.params as Array<Node>).flatMap(names) : [])]
-    if (node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression")
-      return [...names(node.id), ...(node.params as Array<Node>).flatMap(names)]
-    if (node.type === "CatchClause") return names(node.param)
-    if (node.type === "ImportSpecifier" || node.type === "ImportDefaultSpecifier" || node.type === "ImportNamespaceSpecifier")
-      return names(node.local)
+/**
+ * The first identifier in `fn` that reads a variable bound outside it, resolving each name through the scopes it sits in.
+ * Names bound nowhere are globals, which the tool's runtime provides.
+ */
+function outerReference(root: Node, fn: Node): Node | undefined {
+  const visit = (
+    node: Node,
+    scopes: ReadonlyArray<ReadonlySet<string>>,
+    boundary: number | undefined,
+  ): Node | undefined => {
+    const own = scopeNames(node)
+    const inner = own === undefined ? scopes : [...scopes, own]
+    // Scopes from this index on belong to the function; a name resolved before it is the surrounding script's.
+    const start = node === fn ? scopes.length : boundary
+    if (start !== undefined && node.type === "Identifier") {
+      const at = inner.findLastIndex((scope) => scope.has(String(node.name)))
+      if (at !== -1 && at < start) return node
+    }
+    for (const child of children(node)) {
+      if (skipped(node, child)) continue
+      if (start === undefined && !(child.start <= fn.start && fn.end <= child.end)) continue
+      const found = visit(child, inner, start)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  return visit(root, [], undefined)
+}
+
+/** The names a node binds for the code inside it, or undefined when it doesn't open a scope. */
+function scopeNames(node: Node): ReadonlySet<string> | undefined {
+  if (node.type === "Program")
+    return new Set([...hoisted(node), ...lexical(node.body as Array<Node>)].map((d) => d.name))
+  if (
+    node.type === "FunctionDeclaration" ||
+    node.type === "FunctionExpression" ||
+    node.type === "ArrowFunctionExpression"
+  ) {
+    const body = node.body as Node
+    return new Set(
+      [
+        ...(node.type === "FunctionExpression" ? names(node.id) : []),
+        ...(node.params as Array<Node>).flatMap(names),
+        ...(body.type === "BlockStatement" ? hoisted(body) : []),
+      ].map((d) => d.name),
+    )
+  }
+  if (node.type === "BlockStatement" || node.type === "StaticBlock")
+    return new Set(lexical(node.body as Array<Node>).map((d) => d.name))
+  if (node.type === "SwitchStatement")
+    return new Set(lexical((node.cases as Array<Node>).flatMap((c) => c.consequent as Array<Node>)).map((d) => d.name))
+  if (node.type === "ForStatement" || node.type === "ForInStatement" || node.type === "ForOfStatement") {
+    const head = (node.type === "ForStatement" ? node.init : node.left) as Node | null
+    return new Set(head ? lexical([head]).map((d) => d.name) : [])
+  }
+  if (node.type === "CatchClause") return new Set(names(node.param).map((d) => d.name))
+  if (node.type === "ClassExpression") return new Set(names(node.id).map((d) => d.name))
+  return undefined
+}
+
+/** `var` and top-level function declarations of a function body or program, not those of functions nested in it. */
+function hoisted(body: Node): Array<{ readonly name: string; readonly at: number }> {
+  const walk = (node: Node): Array<{ readonly name: string; readonly at: number }> => {
+    if (node.type === "VariableDeclaration" && node.kind === "var")
+      return [
+        ...(node.declarations as Array<Node>).flatMap((d) => names(d.id)),
+        ...(node.declarations as Array<Node>).flatMap((d) => (d.init ? walk(d.init as Node) : [])),
+      ]
+    if (
+      node.type === "FunctionDeclaration" ||
+      node.type === "FunctionExpression" ||
+      node.type === "ArrowFunctionExpression"
+    )
+      return []
+    return children(node).flatMap(walk)
+  }
+  const statements = (body.body as Array<Node>) ?? []
+  return [
+    ...statements.filter((s) => s.type === "FunctionDeclaration").flatMap((s) => names(s.id)),
+    ...statements.flatMap(walk),
+  ]
+}
+
+/** `let`, `const`, class, function and import bindings declared directly in a list of statements. */
+function lexical(statements: ReadonlyArray<Node>): Array<{ readonly name: string; readonly at: number }> {
+  return statements.flatMap((s) => {
+    if (s.type === "VariableDeclaration" && s.kind !== "var")
+      return (s.declarations as Array<Node>).flatMap((d) => names(d.id))
+    if (s.type === "ClassDeclaration" || s.type === "FunctionDeclaration") return names(s.id)
+    if (s.type === "ImportDeclaration") return (s.specifiers as Array<Node>).flatMap((x) => names(x.local))
     return []
   })
 }
@@ -130,17 +215,6 @@ function names(pattern: unknown): Array<{ readonly name: string; readonly at: nu
   if (pattern.type === "RestElement") return names(pattern.argument)
   if (pattern.type === "AssignmentPattern") return names(pattern.left)
   return []
-}
-
-/** Identifiers that read a variable: not property names, member names or labels. */
-function references(root: Node): Array<Node> {
-  const visit = (node: Node): Array<Node> =>
-    node.type === "Identifier"
-      ? [node]
-      : children(node)
-          .filter((child) => !skipped(node, child))
-          .flatMap(visit)
-  return visit(root)
 }
 
 function skipped(parent: Node, child: Node) {
