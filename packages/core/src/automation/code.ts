@@ -64,6 +64,21 @@ export type Outcome =
 
 type ProgramScan = { readonly tools: ReadonlyArray<string>; readonly actions: ReadonlySet<string> }
 
+/**
+ * The program a code action runs. A function's source, as Code Mode passes an inline `code: async (input) => { ... }`,
+ * becomes a program that calls it with the run's input.
+ */
+export function body(code: string) {
+  const compiled = CodeMode.compile(code)
+  if (!compiled.ok) return code
+  const statements = compiled.value.ast.body
+  const only = statements.length === 1 ? statements[0] : undefined
+  const fn =
+    only?.type === "ExpressionStatement" &&
+    (only.expression.type === "ArrowFunctionExpression" || only.expression.type === "FunctionExpression")
+  return fn ? `return await (${code.trim()})(input)` : code
+}
+
 // Script text is immutable. Only cache the static scan, never tool registrations or permission decisions.
 const scans = new Map<string, Result.Result<ProgramScan, string>>()
 
