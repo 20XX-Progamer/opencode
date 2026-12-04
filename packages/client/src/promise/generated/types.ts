@@ -788,6 +788,7 @@ export type ModelCapabilities = {
   tools: boolean
   freeform?: Array<ToolFreeformFormat>
   input: Array<string>
+  inputMimes?: Array<string>
   output: Array<string>
   temperature?: boolean
 }

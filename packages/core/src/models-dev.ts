@@ -672,6 +672,11 @@ function modalities(values: readonly string[]) {
   return [...new Set(values.map(modality))]
 }
 
+// A kind listed only through its MIME types accepts just those; a kind listed bare accepts any.
+function inputMimes(values: readonly string[]) {
+  return values.filter((value) => value.includes("/") && !values.includes(modality(value)))
+}
+
 function modelInfo(
   providerID: Provider.ID,
   provider: { readonly packageName: string; readonly baseURL?: string },
@@ -690,6 +695,7 @@ function modelInfo(
   } = {},
 ): Model.Info {
   const model = source.model
+  const mimes = inputMimes(model.modalities.input)
   // Per model, so it never merges into a model that overrides to a different package. Compatible
   // packages are told the real host, so requests and saved provider state carry its ID.
   const settings = {
@@ -713,6 +719,7 @@ function modelInfo(
       tools: model.capabilities.tools.supported,
       ...(source.route.freeform && { freeform: source.route.freeform }),
       input: modalities(model.modalities.input),
+      ...(mimes.length > 0 && { inputMimes: mimes }),
       output: modalities(model.modalities.output),
       temperature: model.capabilities.temperature,
     },

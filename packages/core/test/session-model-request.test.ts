@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Message, ToolMessage, ToolResultPart, Media, UserMessage, TextPart } from "@opencode/ai/effect"
 import { boundImages, unsupportedParts } from "@opencode/core/session/model-request"
 
-const capabilities = (input: string[]) => ({ tools: true, input, output: ["text"] })
+const capabilities = (input: string[], inputMimes?: string[]) => ({ tools: true, input, inputMimes, output: ["text"] })
 
 describe("SessionModelRequest.unsupportedParts", () => {
   test("replaces unsupported user media with a visible error", () => {
@@ -59,13 +59,13 @@ describe("SessionModelRequest.unsupportedParts", () => {
     })
   })
 
-  test("replaces images xAI cannot decode and keeps png, jpeg and webp", () => {
+  test("replaces media whose MIME type the model doesn't list", () => {
     const image = (mime: string, name: string) => ({
       type: "media" as const,
       media: Media.base64("aGVsbG8=", mime),
       filename: name,
     })
-    const user = [image("image/png", "a.png"), image("image/jpeg", "b.jpg"), image("image/webp", "c.webp")]
+    const user = [image("image/png", "a.png"), image("image/jpeg", "b.jpg"), image("video/quicktime", "c.mov")]
     const messages = [
       Message.user([...user, image("image/gif", "d.gif")]),
       Message.tool(
@@ -82,7 +82,10 @@ describe("SessionModelRequest.unsupportedParts", () => {
         }),
       ),
     ]
-    const result = unsupportedParts(messages, capabilities(["text", "image"]), "xai")
+    const result = unsupportedParts(
+      messages,
+      capabilities(["text", "image", "video"], ["image/png", "image/jpg", "video/mov", "application/pdf"]),
+    )
 
     expect(result[0]?.content).toEqual([
       ...user,
@@ -101,7 +104,7 @@ describe("SessionModelRequest.unsupportedParts", () => {
         ],
       },
     })
-    expect(unsupportedParts(messages, capabilities(["text", "image"]), "openai")).toEqual(messages)
+    expect(unsupportedParts(messages, capabilities(["text", "image", "video"]))).toEqual(messages)
   })
 
   test("returns the same messages when nothing is unsupported", () => {

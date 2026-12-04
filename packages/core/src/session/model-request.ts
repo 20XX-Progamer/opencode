@@ -142,20 +142,32 @@ const mimeToModality = (mime: string) => {
   if (mime === "application/pdf") return "pdf"
 }
 
-// xAI rejects any other image type (e.g. GIF) with invalid_image, and the stored image would fail every later turn.
-const XAI_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp"])
+// models.dev names some MIME types differently from how attachments are detected (e.g. Gemini's `video/mov`).
+const MIME_ALIASES: Record<string, string> = {
+  "image/jpg": "image/jpeg",
+  "audio/mp3": "audio/mpeg",
+  "audio/mpga": "audio/mpeg",
+  "audio/x-wav": "audio/wav",
+  "audio/wave": "audio/wav",
+  "audio/m4a": "audio/mp4",
+  "audio/x-m4a": "audio/mp4",
+  "audio/x-aac": "audio/aac",
+  "video/mov": "video/quicktime",
+  "video/avi": "video/x-msvideo",
+  "video/mpg": "video/mpeg",
+  "video/wmv": "video/x-ms-wmv",
+}
 
-const unsupportedMedia = (
-  mime: string,
-  name: string | undefined,
-  capabilities: Model.Capabilities,
-  provider: string | undefined,
-) => {
+const canonicalMime = (mime: string) => MIME_ALIASES[mime.toLowerCase()] ?? mime.toLowerCase()
+
+// A stored attachment the provider rejects would fail every later turn, so it's replaced before the request.
+const unsupportedMedia = (mime: string, name: string | undefined, capabilities: Model.Capabilities) => {
   const modality = mimeToModality(mime)
   if (!modality) return
+  const listed = (capabilities.inputMimes ?? []).filter((item) => mimeToModality(item) === modality).map(canonicalMime)
   const unsupported = !capabilities.input.some((item) => item.startsWith(modality))
     ? modality
-    : provider === "xai" && modality === "image" && !XAI_IMAGE_MIMES.has(mime.toLowerCase())
+    : listed.length > 0 && !listed.includes(canonicalMime(mime))
       ? mime
       : undefined
   if (!unsupported) return
@@ -215,11 +227,8 @@ const replaceMedia = (
 const sameParts = (next: ReadonlyArray<ContentPart>, previous: ReadonlyArray<ContentPart>) =>
   next.every((part, index) => part === previous[index])
 
-export const unsupportedParts = (
-  messages: LLMRequest["messages"],
-  capabilities: Model.Capabilities,
-  provider?: string,
-) => replaceMedia(messages, (media) => unsupportedMedia(media.mime, media.name, capabilities, provider))
+export const unsupportedParts = (messages: LLMRequest["messages"], capabilities: Model.Capabilities) =>
+  replaceMedia(messages, (media) => unsupportedMedia(media.mime, media.name, capabilities))
 
 export const boundImages = (messages: LLMRequest["messages"]) => {
   const isImage = (mime: string) => mime.toLowerCase().startsWith("image/")
@@ -347,7 +356,6 @@ export const layer = Layer.effect(
               return metadata === undefined ? message : Message.make(rest)
             }),
             model.capabilities,
-            model.model.provider,
           ),
         ),
         tools: Array.from(hooked, ([name, t]) => ({ ...t, name })),

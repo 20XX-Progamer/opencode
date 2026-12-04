@@ -84,6 +84,8 @@ export const Capabilities = Schema.Struct({
   /** Freeform tool input formats advertised by the selected API. Absent or empty means JSON tools only. */
   freeform: Schema.Array(FreeformFormat).pipe(optional),
   input: Schema.Array(Schema.String),
+  /** Exact input MIME types for the kinds in `input` that only accept them. A kind with none listed accepts any MIME type. */
+  inputMimes: Schema.Array(Schema.String).pipe(optional),
   output: Schema.Array(Schema.String),
   /** Whether the model accepts a sampling temperature. Unknown when unset. */
   temperature: Schema.Boolean.pipe(optional),

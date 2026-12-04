@@ -38,6 +38,8 @@ export const mergeCapabilities = (config: Partial<Capabilities>, base: Capabilit
     tools: config.tools ?? fallback.tools,
     freeform: (config.freeform ?? base?.freeform)?.slice(),
     input: [...(config.input ?? fallback.input)],
+    // Configured input kinds replace the base model's, along with the MIME types that narrowed them.
+    inputMimes: (config.input === undefined ? base?.inputMimes : config.inputMimes)?.slice(),
     output: [...(config.output ?? fallback.output)],
     temperature: config.temperature ?? base?.temperature,
   }
