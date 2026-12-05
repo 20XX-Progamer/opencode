@@ -62,7 +62,28 @@ export type Outcome =
       readonly unavailable?: boolean
     }
 
-type ProgramScan = { readonly tools: ReadonlyArray<string>; readonly actions: ReadonlySet<string> }
+type ProgramScan = {
+  readonly tools: ReadonlyArray<string>
+  readonly actions: ReadonlySet<string>
+  /** Names the program uses without declaring them. */
+  readonly globals: ReadonlyArray<string>
+  readonly inputs: boolean
+}
+
+// Names every run binds, besides JavaScript's own globals.
+const RUN_GLOBALS = ["tools", "search", "fetch", "input", "state", "now", "runs", "args"]
+
+/** A name the program uses that won't exist when it runs, such as a variable of the script that created it. */
+function unbound(scanned: ProgramScan, trigger: Automation.Trigger, full: boolean) {
+  const bound = new Set([
+    ...CodeMode.globalNames,
+    ...RUN_GLOBALS,
+    ...(trigger.type === "event" ? ["event"] : []),
+    ...(full ? ["Bun", "path"] : []),
+    ...(scanned.inputs ? ["inputs"] : []),
+  ])
+  return scanned.globals.find((name) => !bound.has(name))
+}
 
 /**
  * The program a code action runs. A function's source, as Code Mode passes an inline `code: async (input) => { ... }`,
@@ -100,7 +121,12 @@ function scanProgram(code: string): Result.Result<ProgramScan, string> {
   if (Result.isFailure(scanned)) return Result.fail(scanned.failure.message)
   const forbidden = scanned.success.tools.find((path) => FORBIDDEN_TOOLS.has(path))
   if (forbidden !== undefined) return Result.fail(`Tool ${forbidden} cannot be used inside an automation`)
-  return Result.succeed({ tools: scanned.success.tools, actions: extensionActions(scanned.success) })
+  return Result.succeed({
+    tools: scanned.success.tools,
+    actions: extensionActions(scanned.success),
+    globals: prepared.script.globals,
+    inputs: prepared.inputs !== undefined,
+  })
 }
 
 /**
@@ -115,6 +141,11 @@ export const authorize = Effect.fnUntraced(function* (
   invocation?: Invocation,
 ) {
   const scanned = yield* Effect.fromResult(scan(action.code))
+  const missing = unbound(scanned, trigger, yield* Flag.enabled("full_codemode"))
+  if (missing !== undefined)
+    return yield* Effect.fail(
+      `\`${missing}\` won't exist when this automation runs. Its code runs on its own later, so it can't use variables from the script that created it: pass values in action.args and read them as input.args.`,
+    )
   yield* Plugin.awaitActivation
   const permission = yield* Permission.Service
   const agents = yield* Agent.Service

@@ -20,7 +20,7 @@ import {
 
 export const SuspendError: typeof Language.SuspendError = Language.SuspendError
 export type SuspendError = Language.SuspendError
-export { formatLocation, fromBytes, scanProgram, scanTools, SnapshotError, toBytes }
+export { formatLocation, fromBytes, globalNames, scanProgram, scanTools, SnapshotError, toBytes }
 export type { Snapshot, SnapshotHeader }
 
 /** A program parsed and compiled by `compile`, which `execute` and `program` run as they would its source. */
